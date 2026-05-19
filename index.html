@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ATTAS SYSTEM - AI Tracking</title>
+    <style>
+        body {
+            margin: 0;
+            background: #0b0f14;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+
+        .container {
+            display: flex;
+            height: 100vh;
+        }
+
+        /* Video Feed Section */
+        .camera {
+            flex: 3;
+            background: #000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            border-right: 2px solid #1f2937;
+        }
+
+        .camera img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            /* This will now show the YOLO annotated frames */
+        }
+
+        /* Control Panel Section */
+        .panel {
+            flex: 1;
+            background: #111827;
+            padding: 30px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: -5px 0 15px rgba(0,0,0,0.5);
+        }
+
+        h1 {
+            font-size: 28px;
+            letter-spacing: 2px;
+            margin-bottom: 10px;
+            border-bottom: 2px solid #2563eb;
+            padding-bottom: 10px;
+        }
+
+        .status {
+            background: #1f2937;
+            padding: 20px;
+            border-radius: 12px;
+            margin-top: 10px;
+            flex-grow: 0;
+        }
+
+        .status h2 {
+            margin: 12px 0;
+            font-size: 18px;
+            font-weight: 400;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .status span {
+            color: #3b82f6;
+            font-weight: bold;
+        }
+
+        /* Buttons */
+        .controls {
+            margin-top: auto;
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            margin-top: 15px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.1s, opacity 0.2s;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        .laser {
+            background: #ef4444;
+            color: white;
+        }
+
+        .manual {
+            background: #2563eb;
+            color: white;
+        }
+
+        .auto {
+            background: #16a34a;
+            color: white;
+        }
+
+        button:hover {
+            opacity: 0.9;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="camera">
+        <img id="cam" src="/video_feed" alt="Waiting for stream...">
+    </div>
+
+    <div class="panel">
+        <h1>ATTAS SYSTEM</h1>
+
+        <div class="status">
+            <h2>Distance: <span id="distance">0 cm</span></h2>
+            <h2>Target: <span id="target">NOT DETECTED</span></h2>
+            <h2>Servo X: <span id="servoX">90°</span></h2>
+            <h2>Servo Y: <span id="servoY">90°</span></h2>
+            <h2>Laser: <span id="laser">OFF</span></h2>
+        </div>
+
+        <div class="controls">
+            <button class="laser" onclick="control('laser')">LASER ON</button>
+            <button class="manual" onclick="control('manual')">MANUAL CONTROL</button>
+            <button class="auto" onclick="control('auto')">AUTO TRACKING</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Update data every 200ms
+    async function updateData() {
+        try {
+            const response = await fetch('/data');
+            const data = await response.json();
+
+            document.getElementById("distance").innerText = data.distance + " cm";
+            document.getElementById("target").innerText = data.target;
+            document.getElementById("servoX").innerText = data.servo_x + "°";
+            document.getElementById("servoY").innerText = data.servo_y + "°";
+            document.getElementById("laser").innerText = data.laser;
+
+            // Visual feedback for target detection
+            const targetEl = document.getElementById("target");
+            if (data.target === "DETECTED") {
+                targetEl.style.color = "#22c55e";
+            } else {
+                targetEl.style.color = "#ef4444";
+            }
+        } catch (err) {
+            console.error("Dashboard update failed:", err);
+        }
+    }
+
+    // Placeholder for button controls
+    function control(action) {
+        console.log("Command sent:", action);
+        // You can add fetch('/control/' + action) here later
+    }
+
+    // Run the update loop
+    setInterval(updateData, 200);
+
+    // Refresh image if it breaks
+    const camImg = document.getElementById("cam");
+    camImg.onerror = function() {
+        setTimeout(() => {
+            camImg.src = "/video_feed?t=" + new Date().getTime();
+        }, 2000);
+    };
+</script>
+
+</body>
+</html>

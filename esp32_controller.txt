@@ -1,0 +1,210 @@
+#include <WiFi.h>
+#include <ESP32Servo.h>
+
+// ==========================
+// ACCESS POINT SETTINGS
+// ==========================
+const char* ssid = "TRACKING_SYSTEM";
+const char* password = "12345678";
+
+// ==========================
+// PIN CONFIGURATION
+// ==========================
+const int PAN_PIN    = 13;
+const int TILT_PIN   = 12;
+const int TRIG_PIN   = 14;
+const int ECHO_PIN   = 27;
+const int LASER_PIN  = 25;
+const int BUZZER_PIN = 26;
+
+// ==========================
+// SERVO OBJECTS
+// ==========================
+Servo panServo;
+Servo tiltServo;
+
+int panAngle = 90;
+int tiltAngle = 90;
+
+WiFiServer server(80);
+
+// ==========================
+// ULTRASONIC FUNCTION
+// ==========================
+float getDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(TRIG_PIN, LOW);
+
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000);
+
+  if (duration == 0) return -1;
+
+  return (duration * 0.0343) / 2.0;
+}
+
+// ==========================
+// SETUP
+// ==========================
+void setup() {
+  // Initialize Serial communication to match Python script
+  Serial.begin(115200);
+
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(LASER_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  digitalWrite(LASER_PIN, LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  // Servo setup
+  panServo.setPeriodHertz(50);
+  tiltServo.setPeriodHertz(50);
+
+  panServo.attach(PAN_PIN, 500, 2400);
+  tiltServo.attach(TILT_PIN, 500, 2400);
+
+  panServo.write(panAngle);
+  tiltServo.write(tiltAngle);
+
+  // ==========================
+  // WIFI ACCESS POINT MODE
+  // ==========================
+  WiFi.softAP(ssid, password);
+
+  delay(1000);
+
+  Serial.println("\nESP32 ACCESS POINT STARTED");
+  Serial.print("SSID: ");
+  Serial.println(ssid);
+
+  Serial.print("IP ADDRESS: ");
+  Serial.println(WiFi.softAPIP());
+
+  server.begin();
+}
+
+// ==========================
+// LOOP
+// ==========================
+void loop() {
+  
+  // --------------------------------------------------------
+  // 1. PROCESS SERIAL COMMANDS (From Python Script)
+  // --------------------------------------------------------
+  if (Serial.available() > 0) {
+    // Read string up to the newline character '\n'
+    String data = Serial.readStringUntil('\n');
+    data.trim();
+
+    if (data.length() > 0) {
+      // Parse CSV format: "pan,tilt,laser" -> e.g., "71,94,1"
+      int firstComma = data.indexOf(',');
+      int secondComma = data.indexOf(',', firstComma + 1);
+
+      if (firstComma != -1 && secondComma != -1) {
+        String panStr = data.substring(0, firstComma);
+        String tiltStr = data.substring(firstComma + 1, secondComma);
+        String laserStr = data.substring(secondComma + 1);
+
+        // Convert strings to values and apply boundaries
+        panAngle = constrain(panStr.toInt(), 0, 180);
+        tiltAngle = constrain(tiltStr.toInt(), 0, 180);
+        int laserState = laserStr.toInt();
+
+        // Write directly to your physical components
+        panServo.write(panAngle);
+        tiltServo.write(tiltAngle);
+        digitalWrite(LASER_PIN, laserState == 1 ? HIGH : LOW);
+        digitalWrite(BUZZER_PIN, laserState == 1 ? HIGH : LOW);
+      }
+    }
+  }
+
+  // --------------------------------------------------------
+  // 2. SEND SENSOR TELEMETRY BACK TO PYTHON (Non-blocking)
+  // --------------------------------------------------------
+  static unsigned long lastSensorTime = 0;
+  if (millis() - lastSensorTime > 150) { // Stream data every 150ms
+    float dist = getDistance();
+    Serial.print("D:");
+    Serial.println(dist);
+    lastSensorTime = millis();
+  }
+
+  // --------------------------------------------------------
+  // 3. PROCESS WI-FI REQUESTS (From Dashboard Browser/UI)
+  // --------------------------------------------------------
+  WiFiClient client = server.available();
+  if (!client) return; // Yield loop quickly if no network connection request
+
+  String request = client.readStringUntil('\r');
+  client.flush();
+
+  // CONTROL ENDPOINT
+  if (request.indexOf("/control") != -1) {
+
+    // PAN
+    int panIdx = request.indexOf("pan=");
+    if (panIdx != -1) {
+      int endIdx = request.indexOf('&', panIdx);
+      String val = request.substring(panIdx + 4, endIdx);
+      panAngle = constrain(val.toInt(), 0, 180);
+      panServo.write(panAngle);
+    }
+
+    // TILT
+    int tiltIdx = request.indexOf("tilt=");
+    if (tiltIdx != -1) {
+      int endIdx = request.indexOf('&', tiltIdx);
+      String val = request.substring(tiltIdx + 5, endIdx);
+      tiltAngle = constrain(val.toInt(), 0, 180);
+      tiltServo.write(tiltAngle);
+    }
+
+    // LASER
+    int laserIdx = request.indexOf("laser=");
+    if (laserIdx != -1) {
+      int endIdx = request.indexOf('&', laserIdx);
+      String val = request.substring(laserIdx + 6, endIdx);
+      digitalWrite(LASER_PIN, val.toInt() == 1 ? HIGH : LOW);
+    }
+
+    // BUZZER
+    int buzzerIdx = request.indexOf("buzzer=");
+    if (buzzerIdx != -1) {
+      int endIdx = request.indexOf(' ', buzzerIdx);
+      String val = request.substring(buzzerIdx + 7, endIdx);
+      digitalWrite(BUZZER_PIN, val.toInt() == 1 ? HIGH : LOW);
+    }
+
+    // SENSOR READ FOR WEB UI RESPONSE
+    float dist = getDistance();
+
+    // RESPONSE
+    client.println("HTTP/1.1 200 OK");
+    client.println("Content-Type: application/json");
+    client.println("Access-Control-Allow-Origin: *");
+    client.println();
+
+    client.printf(
+      "{\"distance\":%.2f,\"pan\":%d,\"tilt\":%d,\"laser\":%d,\"buzzer\":%d}",
+      dist,
+      panAngle,
+      tiltAngle,
+      digitalRead(LASER_PIN),
+      digitalRead(BUZZER_PIN)
+    );
+  }
+  else {
+    client.println("HTTP/1.1 404 Not Found");
+    client.println();
+  }
+
+  client.stop();
+}
